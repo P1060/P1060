@@ -1,4 +1,4 @@
-name: Build Andrey S9 Kernel (KSU-Next)
+name: Build Andrey S9 Kernel (KSU-Next + blu_schedutil)
 
 on:
   workflow_dispatch:
@@ -20,34 +20,53 @@ jobs:
           sudo ln -sf /usr/bin/clang-16 /usr/bin/arm-linux-gnueabi-clang
           clang-16 --version
 
+      - name: Add blu_schedutil Governor
+        run: |
+          python3 - << 'EOF'
+          src = open("kernel/sched/cpufreq_schedutil.c").read()
+          src = src.replace("sugov_", "blusugov_")
+          src = src.replace("schedutil_gov", "blu_schedutil_gov")
+          src = src.replace('"schedutil"', '"blu_schedutil"')
+          src = src.replace("stale_ns", "blu_stale_ns")
+          src = src.replace("cached_tunables", "blu_cached_tunables")
+          src = src.replace("global_tunables", "blu_global_tunables")
+          src = src.replace("min_rate_lock", "blu_min_rate_lock")
+          src = src.replace("DEFAULT_GOV_SCHEDUTIL", "DEFAULT_GOV_BLU_SCHEDUTIL")
+          src = src.replace("trace_blusugov_util_update(", "// trace_sugov_util_update(")
+          src = src.replace("tunables->up_rate_limit_us = 0;", "tunables->up_rate_limit_us = 1000;")
+          src = src.replace("tunables->down_rate_limit_us = 0;", "tunables->down_rate_limit_us = 4000;")
+          open("kernel/sched/cpufreq_blu_schedutil.c", "w").write(src)
+
+          mk = open("kernel/sched/Makefile").read()
+          if "cpufreq_blu_schedutil.o" not in mk:
+              open("kernel/sched/Makefile", "a").write("\nobj-$(CONFIG_CPU_FREQ_GOV_BLU_SCHEDUTIL) += cpufreq_blu_schedutil.o\n")
+
+          kc = open("drivers/cpufreq/Kconfig").read()
+          if "CPU_FREQ_GOV_BLU_SCHEDUTIL" not in kc:
+              entry = '\nconfig CPU_FREQ_GOV_BLU_SCHEDUTIL\n\ttristate "\'blu_schedutil\' cpufreq policy governor"\n\tdepends on CPU_FREQ && SMP\n\tselect CPU_FREQ_GOV_ATTR_SET\n\tselect IRQ_WORK\n\thelp\n\t  blu_schedutil governor.\n\n'
+              kc = kc.replace("config CPU_FREQ_GOV_SCHEDUTIL", entry + "config CPU_FREQ_GOV_SCHEDUTIL", 1)
+              open("drivers/cpufreq/Kconfig", "w").write(kc)
+          EOF
+
       - name: Compile Kernel & DTB
         run: |
           ARGS="O=out ARCH=arm64 CC=clang-16 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
           mkdir -p out
-
-          # Carrega o defconfig original da base do Andrey (com KSU-Next e SuSFS)
           make $ARGS starqlte_chn_open_defconfig
-
-          # Ativa apenas o blu_schedutil se estiver presente na arvore
-          if grep -q "CPU_FREQ_GOV_BLU_SCHEDUTIL" drivers/cpufreq/Kconfig 2>/dev/null; then
-            ./scripts/config --file out/.config -e CONFIG_CPU_FREQ_GOV_BLU_SCHEDUTIL
-          fi
-
+          ./scripts/config --file out/.config -e CONFIG_CPU_FREQ_GOV_BLU_SCHEDUTIL
           make $ARGS olddefconfig
+          grep -q "CONFIG_CPU_FREQ_GOV_BLU_SCHEDUTIL=y" out/.config
           make -j$(nproc --all) $ARGS
-
-          ls -l out/arch/arm64/boot/
           test -f out/arch/arm64/boot/Image.gz-dtb
 
       - name: Package AnyKernel3
         run: |
           rm -rf anykernel/.git anykernel/README.md anykernel/Image* anykernel/*.zip
           cp out/arch/arm64/boot/Image.gz-dtb anykernel/
-          cd anykernel
-          zip -r9 ../Andrey-S9-KSUNext.zip *
+          cd anykernel && zip -r9 ../Andrey-S9-KSUNext-blu.zip *
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Andrey-S9-KSUNext
-          path: Andrey-S9-KSUNext.zip
+          name: Andrey-S9-KSUNext-blu
+          path: Andrey-S9-KSUNext-blu.zip
