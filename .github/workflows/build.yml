@@ -1,4 +1,4 @@
-name: Build Andrey S9 Kernel (KSU-Next + blu_schedutil)
+name: Build Andrey S9 Kernel Final
 
 on:
   workflow_dispatch:
@@ -18,9 +18,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential clang-16 cpio curl flex git libssl-dev libelf-dev lz4 python3 python-is-python3 zip gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
           sudo ln -sf /usr/bin/clang-16 /usr/bin/arm-linux-gnueabi-clang
-          clang-16 --version
 
-      - name: Add blu_schedutil Governor
+      - name: Add blu_schedutil & Apply le9
         run: |
           python3 - << 'EOF'
           import re
@@ -49,12 +48,27 @@ jobs:
               open("drivers/cpufreq/Kconfig", "w").write(kc)
           EOF
 
+          if ! grep -q "anon_min_kbytes" kernel/sysctl.c 2>/dev/null; then
+            git clone --depth=1 https://github.com /tmp/le9
+            PATCH_49=$(find /tmp/le9 -name "*4.9*.patch" | head -n 1)
+            echo "Aplicando patch le9: $PATCH_49"
+            patch -p1 --fuzz=3 < "$PATCH_49"
+          fi
+
       - name: Compile Kernel & DTB
         run: |
           ARGS="O=out ARCH=arm64 CC=clang-16 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
           mkdir -p out
           make $ARGS starqlte_chn_open_defconfig
-          ./scripts/config --file out/.config -e CONFIG_CPU_FREQ_GOV_BLU_SCHEDUTIL
+          ./scripts/config --file out/.config \
+            -e CONFIG_CPU_FREQ_GOV_BLU_SCHEDUTIL \
+            -e CONFIG_SIMPLE_GPU_ALGORITHM \
+            -e CONFIG_TCP_CONG_ADVANCED \
+            -e CONFIG_TCP_CONG_BBR \
+            -e CONFIG_DEFAULT_BBR \
+            --set-str CONFIG_DEFAULT_TCP_CONG "bbr" \
+            -e CONFIG_NET_SCH_FQ_CODEL \
+            -e CONFIG_NET_SCH_FQ
           make $ARGS olddefconfig
           grep -q "CONFIG_CPU_FREQ_GOV_BLU_SCHEDUTIL=y" out/.config
           make -j$(nproc --all) $ARGS
@@ -64,10 +78,10 @@ jobs:
         run: |
           rm -rf anykernel/.git anykernel/README.md anykernel/Image* anykernel/*.zip
           cp out/arch/arm64/boot/Image.gz-dtb anykernel/
-          cd anykernel && zip -r9 ../Andrey-S9-KSUNext-blu.zip *
+          cd anykernel && zip -r9 ../Andrey-S9-Final.zip *
 
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Andrey-S9-KSUNext-blu
-          path: Andrey-S9-KSUNext-blu.zip
+          name: Andrey-S9-Final
+          path: Andrey-S9-Final.zip
