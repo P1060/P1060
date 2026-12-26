@@ -23,6 +23,7 @@ jobs:
       - name: Add blu_schedutil Governor
         run: |
           python3 - << 'EOF'
+          import re
           src = open("kernel/sched/cpufreq_schedutil.c").read()
           src = src.replace("sugov_", "blusugov_")
           src = src.replace("schedutil_gov", "blu_schedutil_gov")
@@ -32,7 +33,7 @@ jobs:
           src = src.replace("global_tunables", "blu_global_tunables")
           src = src.replace("min_rate_lock", "blu_min_rate_lock")
           src = src.replace("DEFAULT_GOV_SCHEDUTIL", "DEFAULT_GOV_BLU_SCHEDUTIL")
-          src = src.replace("trace_blusugov_util_update(", "// trace_sugov_util_update(")
+          src = re.sub(r'trace_blusugov_util_update\([^;]*\);', '', src, flags=re.DOTALL)
           src = src.replace("tunables->up_rate_limit_us = 0;", "tunables->up_rate_limit_us = 1000;")
           src = src.replace("tunables->down_rate_limit_us = 0;", "tunables->down_rate_limit_us = 4000;")
           open("kernel/sched/cpufreq_blu_schedutil.c", "w").write(src)
